@@ -17,4 +17,17 @@ Run `python replay.py` from this directory with Python 3.10+ and open **http://1
 
 Run `python -m unittest discover -s tests -v`. For the optional browser check start the server, install Playwright with npm, set CHROME_PATH to a Chromium executable and run `node check_browser.cjs`. GitHub Actions runs both checks.
 
-This AI-assisted student project replays generated data on localhost. It has no connection to an F1 team, car, or official feed.
+This AI-assisted student project defaults to generated data on localhost. It has no connection to an F1 team, car, or official feed.
+
+## Replay your own recording
+
+Save a permitted single-car dashboard export under local-data. Start the server with
+
+    python replay.py --csv local-data/session.csv
+
+Use the dashboard header lap,elapsed_s,speed_kph,throttle_pct,brake_pct,gear. The UTF-8 file must be at most 2 MiB. Use increasing session seconds, non-decreasing positive laps, km/h, pedal percentages and gear 0–8. Invalid files fail before the server starts. The server holds a snapshot in memory. Restart it to switch files. Keep all private recordings local. Imported data is labelled unverified.
+
+- Jump starts playback at the first sample of a selected lap, including when lap numbers have gaps. The plot uses actual elapsed seconds, scales up for fast recordings and breaks across laps and gaps over one second.
+- Reloading the tab restores a paused sample. Reset clears the position. If session storage is unavailable, in-page replay still works. The checkpoint contains only a file fingerprint and the latest sample number.
+- GET /meta returns the recording fingerprint, sample count and lap cursors. Pass session and at as query parameters to retrieve a matching checkpoint row. Supply the same session parameter to /events and /session.csv to bind requests to that recording. A changed file produces a named changed event and a stale download returns 409. Reload to start the new session. Unversioned requests remain supported.
+- Long gaps retain their timing. Comment heartbeats every ten seconds let the server detect disconnected clients without moving the event cursor. While a stream is open the browser reconnects with Last-Event-ID. Unexpected skipped IDs pause playback so Resume can request the missing sample.
