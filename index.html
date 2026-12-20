@@ -2,19 +2,19 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Telemetry replay · Yuki Motorsport</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#0a1017;color:#f5f7fa;font:16px system-ui}
+*{box-sizing:border-box}body{margin:0;background:#100b0f;color:#fff3f4;font:16px system-ui}
 main{max-width:1000px;margin:7vh auto;padding:0 5%}
 header,footer,nav{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
-header,footer{justify-content:space-between;color:#a9b7c6;font:13px monospace}
+header,footer{justify-content:space-between;color:#cbb4ba;font:13px monospace}
 h1{font-size:clamp(32px,6vw,56px);margin:24px 0;letter-spacing:-.045em}
-section{display:grid;grid-template-columns:2fr 1fr 1fr;gap:1px;background:#34404e}
-article{background:#141f2b;padding:16px;color:#b5c5d4;font-size:13px}
-b{display:block;color:white;font-size:clamp(24px,4vw,44px);font-variant-numeric:tabular-nums}
-#speed,#status,a{color:#bdff74}
-svg{display:block;width:100%;background:#101822;border-block:1px solid #303f4f;margin:24px 0 10px}
-nav{margin:24px 0}button,select{font:inherit;color:inherit;background:#182533;border:1px solid #44596d;border-radius:5px;padding:10px 17px;cursor:pointer}
-#toggle{background:#bdff74;color:#101710;font-weight:700}button:disabled{opacity:.5}
-p{color:#b6c6d7;line-height:1.55}a{margin-left:auto}meter{width:100%;height:22px}
+section{display:grid;grid-template-columns:2fr 1fr 1fr;gap:1px;background:#492432}
+article{background:#1e121b;padding:16px;color:#dcbfc8;font-size:13px}
+article{min-width:0;overflow-wrap:anywhere}b{display:block;color:white;font-size:clamp(24px,4vw,44px);font-variant-numeric:tabular-nums}
+#speed,#status,a{color:#ff6485}
+svg{display:block;width:100%;background:#190e15;border-block:1px solid #44232e;margin:24px 0 10px}
+nav{margin:24px 0}button,select{font:inherit;color:inherit;background:#28141d;border:1px solid #703143;border-radius:5px;padding:10px 17px;cursor:pointer}
+#toggle{background:#ff6485;color:#18080d;font-weight:700}button:disabled{opacity:.5}
+p{color:#ceb8c0;line-height:1.55}a{margin-left:auto}meter{accent-color:#dc164d;width:100%;height:22px}
 @media(max-width:570px){section{grid-template-columns:1fr 1fr}article:first-child{grid-column:span 2}a{margin-left:0}}
 </style></head>
 <body><main>
@@ -26,44 +26,70 @@ p{color:#b6c6d7;line-height:1.55}a{margin-left:auto}meter{width:100%;height:22px
 <article>Brake · %<b id="brake">—</b><meter aria-label="Brake" id="braking" max="100"></meter></article>
 </section>
 <svg viewBox="0 0 900 205" role="img" aria-label="Speed in kilometres per hour over the most recent 30 seconds">
-<path d="M0 10H900M0 70H900M0 130H900M0 190H900" stroke="#354556"/>
-<polyline id="line" fill="none" stroke="#bdff74" stroke-width="3"/></svg>
-<footer><span>Speed · 0–300 km/h · last 30 s</span><span id="sample">Sample 0</span></footer>
-<nav><button id="toggle">Play</button><button id="reset">Reset</button><label>Rate <select id="rate"><option value="1">1×</option><option value="4" selected>4×</option><option value="10">10×</option></select></label>
-<a href="/session.csv" download="session.csv">Download full CSV</a></nav>
-<p>Two synthetic laps streamed from a local Python server. Pause or change speed to resume at the next sample. The CSV includes the entire session, even during playback.</p>
+<path d="M0 10H900M0 70H900M0 130H900M0 190H900" stroke="#482430"/>
+<circle id="point" cx="898" r="4" visibility="hidden" fill="#ff6485"/><path id="line" fill="none" stroke="#ff6485" stroke-width="3"/></svg>
+<footer><span id="scale">Speed · 0–300 km/h · last 30 s</span><span id="sample">Sample 0</span></footer>
+<nav><button id="toggle" disabled>Play</button><button id="reset" disabled>Reset</button><label>Rate <select id="rate"><option value="1">1×</option><option value="4" selected>4×</option><option value="10">10×</option></select></label>
+<label>Jump <select id="jump" disabled><option value="">Choose lap</option></select></label>
+<a id="download" download="session.csv">Download full CSV</a></nav>
+<p><strong id="source">Loading recording</strong>. Jump to play from the start of a lap. Reload to restore the last sample in this tab. Pause or change speed to resume at the next sample. The CSV includes the entire session, even during playback. Lines break at lap boundaries and gaps over one second.</p>
 </main>
 <script>
 const el = id => document.getElementById(id);
-let stream = null, cursor = 0, historyRows = [];
+let stream = null, cursor = 0, historyRows = [], meta;
+const storageKey = "replay-position-v1";
+function checkpoint() {
+  try {
+    if (cursor) sessionStorage.setItem(storageKey, JSON.stringify({session:meta.session, at:cursor}));
+    else sessionStorage.removeItem(storageKey);
+  } catch { /* Storage can be disabled. Playback still works. */ }
+}
 function stop(label) {
   if (stream) stream.close();
   stream = null;
   el("status").textContent = label;
   el("toggle").textContent = cursor ? "Resume" : "Play";
 }
+function show(row) {
+  el("sample").textContent = "Sample " + cursor;
+  for (const [id, key] of Object.entries({speed:"speed_kph",lap:"lap",gear:"gear",clock:"elapsed_s",gas:"throttle_pct",brake:"brake_pct"}))
+    el(id).textContent = row[key];
+  el("throttle").value = row.throttle_pct;
+  el("braking").value = row.brake_pct;
+  historyRows.push(row);
+  historyRows = historyRows.filter(r => row.elapsed_s - r.elapsed_s <= 30);
+  const y = r => 190 - 180 * r.speed_kph / meta.top_kph;
+  el("line").setAttribute("d", historyRows.map((r,i) => {
+    const gap = !i || r.lap !== historyRows[i-1].lap || r.elapsed_s - historyRows[i-1].elapsed_s > 1;
+    return (gap ? "M" : "L") + (900 - (row.elapsed_s - r.elapsed_s)*30) + " " + y(r);
+  }).join(" "));
+  el("point").setAttribute("cy", y(row));
+  el("point").setAttribute("visibility","visible");
+}
 function play() {
   if (stream) stream.close();
-  const source = new EventSource("/events?after=" + cursor + "&rate=" + el("rate").value);
+  const source = new EventSource("/events?after=" + cursor + "&rate=" + el("rate").value + "&session=" + meta.session);
   stream = source;
   el("toggle").textContent = "Pause";
   el("status").textContent = "Connecting";
   source.onmessage = event => {
     if (source !== stream || Number(event.lastEventId) <= cursor) return;
+    if (Number(event.lastEventId) !== cursor + 1) return stop("Sample gap · resume to retry");
     const row = JSON.parse(event.data);
     cursor = Number(event.lastEventId);
-    el("status").textContent = "Playing · synthetic";
-    el("sample").textContent = "Sample " + cursor;
-    for (const [id, key] of Object.entries({speed:"speed_kph",lap:"lap",gear:"gear",clock:"elapsed_s",gas:"throttle_pct",brake:"brake_pct"}))
-      el(id).textContent = row[key];
-    el("throttle").value = row.throttle_pct;
-    el("braking").value = row.brake_pct;
-    historyRows.push(row.speed_kph);
-    if (historyRows.length > 61) historyRows.shift();
-    el("line").setAttribute("points", historyRows.map((v, i) => (900-(historyRows.length-1-i)*15) + "," + (190-0.6*v)).join(" "));
+    el("status").textContent = "Playing · " + meta.source;
+    show(row);
+    checkpoint();
   };
+  source.addEventListener("changed", () => {
+    if (stream !== source) return;
+    stop("Recording changed · reload this page");
+    for (const id of ["toggle","reset","jump","rate"]) el(id).disabled = true;
+    el("download").removeAttribute("href");
+  });
   source.addEventListener("complete", () => {
     if (stream !== source) return;
+    if (cursor !== meta.count) return stop("Early finish · resume to retry");
     stop("Session complete");
     el("toggle").disabled = true;
   });
@@ -73,14 +99,49 @@ function play() {
     else el("status").textContent = "Reconnecting";
   };
 }
-el("toggle").onclick = () => stream ? stop("Paused") : play();
-el("rate").onchange = () => {if (stream) play()};
-el("reset").onclick = () => {
+function reset() {
   cursor = 0; historyRows = []; stop("Ready");
+  checkpoint();
   el("toggle").disabled = false;
-  el("line").removeAttribute("points");
+  el("jump").value = "";
+  el("line").removeAttribute("d");
+  el("point").setAttribute("visibility","hidden");
   for (const id of ["lap","speed","gear","gas","brake","clock"]) el(id).textContent = "—";
   el("sample").textContent = "Sample 0";
   el("throttle").value = el("braking").value = 0;
+}
+el("toggle").onclick = () => stream ? stop("Paused") : play();
+el("rate").onchange = () => {if (stream) play()};
+el("reset").onclick = reset;
+el("jump").onchange = () => {
+  if (el("jump").value === "") return;
+  const after = Number(el("jump").value);
+  reset();
+  cursor = after;
+  play();
 };
+async function setup() {
+  let saved;
+  try { saved = JSON.parse(sessionStorage.getItem(storageKey)); } catch {}
+  const query = saved && /^[a-f0-9]{64}$/.test(saved.session) && Number.isSafeInteger(saved.at)
+    ? "?" + new URLSearchParams({session:saved.session,at:saved.at}) : "";
+  const response = await fetch("/meta" + query);
+  if (!response.ok) throw Error("metadata unavailable");
+  meta = await response.json();
+  el("source").textContent = meta.source + " · " + meta.count + " samples";
+  el("scale").textContent = "Speed · 0–" + meta.top_kph + " km/h · last 30 s";
+  el("download").href = "/session.csv?session=" + meta.session;
+  for (const [lap,after] of Object.entries(meta.lap_cursors))
+    el("jump").add(new Option("Lap " + lap, after));
+  if (meta.row) {
+    cursor = meta.at;
+    show(meta.row);
+    stop(cursor === meta.count ? "Session complete" : "Restored · paused");
+  } else {
+    reset();
+  }
+  el("toggle").disabled = cursor === meta.count;
+  el("reset").disabled = el("jump").disabled = false;
+}
+setup().catch(() => { el("status").textContent = "Recording unavailable · reload"; });
 </script></body></html>
