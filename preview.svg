@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 300" role="img" aria-label="Resume after the last received sample"><title>Resume after the last received sample</title>
+<rect x="0" y="0" width="1040" height="300" rx="12" fill="#100a0f"/>
+<g font-family="system-ui, sans-serif">
+<text x="38" y="40" text-anchor="start" font-size="14" font-weight="700" fill="#ff5578">YUKI   /   MOTORSPORT LAB      02</text>
+<text x="38" y="84" text-anchor="start" font-size="31" font-weight="600" fill="#fff4f1">Resume after the last received sample</text>
+<text x="38" y="113" text-anchor="start" font-size="17" font-weight="400" fill="#c9adb8">A reconnect with Last-Event-ID 240 resumes at 241, even if the original URL requested an earlier cursor.</text>
+<path d="M953 26h12l-10 20h-12z" fill="#ff5578"/>
+<path d="M971 26h12l-10 20h-12z" fill="#ff5578"/>
+<path d="M989 26h12l-10 20h-12z" fill="#ff5578"/>
+<rect x="38" y="151" width="178" height="101" rx="5" fill="#22141b"/>
+<text x="127" y="195" text-anchor="middle" font-size="29" font-weight="700" fill="#fff4f1">239</text>
+<text x="127" y="230" text-anchor="middle" font-size="17" font-weight="500" fill="#c9adb8">Received</text>
+<rect x="216" y="201" width="18" height="2" rx="0" fill="#76334b"/>
+<rect x="234" y="151" width="178" height="101" rx="5" fill="#421323"/>
+<text x="323" y="195" text-anchor="middle" font-size="29" font-weight="700" fill="#ff5578">240</text>
+<text x="323" y="230" text-anchor="middle" font-size="17" font-weight="500" fill="#c9adb8">Checkpoint</text>
+<rect x="412" y="201" width="18" height="2" rx="0" fill="#76334b"/>
+<rect x="430" y="151" width="178" height="101" rx="5" fill="#22141b"/>
+<text x="519" y="195" text-anchor="middle" font-size="29" font-weight="700" fill="#fff4f1">Offline</text>
+<text x="519" y="230" text-anchor="middle" font-size="17" font-weight="500" fill="#c9adb8">Reconnect</text>
+<rect x="608" y="201" width="18" height="2" rx="0" fill="#76334b"/>
+<rect x="626" y="151" width="178" height="101" rx="5" fill="#421323"/>
+<text x="715" y="195" text-anchor="middle" font-size="29" font-weight="700" fill="#ff5578">241</text>
+<text x="715" y="230" text-anchor="middle" font-size="17" font-weight="500" fill="#c9adb8">Resume</text>
+<rect x="804" y="201" width="18" height="2" rx="0" fill="#76334b"/>
+<rect x="822" y="151" width="178" height="101" rx="5" fill="#22141b"/>
+<text x="911" y="195" text-anchor="middle" font-size="29" font-weight="700" fill="#fff4f1">242</text>
+<text x="911" y="230" text-anchor="middle" font-size="17" font-weight="500" fill="#c9adb8">Finish</text>
+</g></svg>

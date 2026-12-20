@@ -1,5 +1,11 @@
 # Live telemetry replay
 
+[**Play the synthetic laps ↗**](https://yuki-motorsport-lab.vercel.app/) · [Replay a CSV](#replay-your-own-recording) · [Server tests](tests/)
+
+The public demo plays the two laps side by side in your browser. Run this server locally to test streaming, reconnection and private CSV replay.
+
+![Last-Event-ID 240 resumes the stream on sample 241](preview.svg)
+
 A local Python server streams 242 synthetic observations into a browser with Server-Sent Events. A replay can be paused, resumed or sped up without skipping to a different point in the session. Every connection has its own playback clock.
 
 ## Try it
@@ -25,9 +31,9 @@ Save a permitted single-car dashboard export under local-data. Start the server 
 
     python replay.py --csv local-data/session.csv
 
-Use the dashboard header lap,elapsed_s,speed_kph,throttle_pct,brake_pct,gear. The UTF-8 file must be at most 2 MiB. Use increasing session seconds, non-decreasing positive laps, km/h, pedal percentages and gear 0–8. Invalid files fail before the server starts. The server holds a snapshot in memory. Restart it to switch files. Keep all private recordings local. Imported data is labelled unverified.
+Use the dashboard header `lap,elapsed_s,speed_kph,throttle_pct,brake_pct,gear`. The UTF-8 file must be at most 2 MiB. Use increasing session seconds, non-decreasing positive laps, km/h, pedal percentages and gear 0–8. Invalid files fail before the server starts. The server holds a snapshot in memory. Restart it to switch files. Keep all private recordings local. Imported data is labelled unverified.
 
 - Jump starts playback at the first sample of a selected lap, including when lap numbers have gaps. The plot uses actual elapsed seconds, scales up for fast recordings and breaks across laps and gaps over one second.
 - Reloading the tab restores a paused sample. Reset clears the position. If session storage is unavailable, in-page replay still works. The checkpoint contains only a file fingerprint and the latest sample number.
-- GET /meta returns the recording fingerprint, sample count and lap cursors. Pass session and at as query parameters to retrieve a matching checkpoint row. Supply the same session parameter to /events and /session.csv to bind requests to that recording. A changed file produces a named changed event and a stale download returns 409. Reload to start the new session. Unversioned requests remain supported.
-- Long gaps retain their timing. Comment heartbeats every ten seconds let the server detect disconnected clients without moving the event cursor. While a stream is open the browser reconnects with Last-Event-ID. Unexpected skipped IDs pause playback so Resume can request the missing sample.
+- GET `/meta` returns the recording fingerprint, sample count and lap cursors. Pass `session` and `at` as query parameters to retrieve a matching checkpoint row. Supply the same `session` parameter to `/events` and `/session.csv` to bind requests to that recording. A changed file produces a named changed event and a stale download returns 409. Reload to start the new session. Unversioned requests remain supported.
+- Long gaps retain their timing. Comment heartbeats every ten seconds let the server detect disconnected clients without moving the event cursor. While a stream is open the browser reconnects with `Last-Event-ID`. Unexpected skipped IDs pause playback so Resume can request the missing sample.
