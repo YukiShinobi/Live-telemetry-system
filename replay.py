@@ -15,10 +15,14 @@ WEB = Path(__file__).with_name("index.html")
 
 def options(path, last_id, rows=ROWS):
     query = parse_qs(urlsplit(path).query, keep_blank_values=True)
+    if any(len(query.get(k, [])) > 1 for k in ("after", "rate", "first")):
+        raise ValueError("ambiguous playback parameters")
     cursor = int(last_id if last_id is not None else query.get("after", ["0"])[0])
     rate = int(query.get("rate", ["1"])[0])
     if not 0 <= cursor <= len(rows) or rate not in (1, 4, 10):
         raise ValueError("invalid replay parameters")
+    if "first" in query and not 1 <= int(query["first"][0]) <= cursor + 1:
+        raise ValueError("cursor before selection")
     return cursor, rate
 
 
@@ -88,7 +92,14 @@ class Handler(BaseHTTPRequestHandler):
             if stale:
                 return self.send_error(409, "Recording changed, reload")
             try:
-                if ("at" in query) == ("time" in query):
+                if "event" in query:
+                    if "at" in query or "time" in query:
+                        raise ValueError("ambiguous event")
+                    kind, = query["event"]
+                    after, = query.get("after", ["0"])
+                    result = recording.next_event(kind, int(after))
+                    return self.reply("application/json", json.dumps(result).encode())
+                if "after" in query or ("at" in query) == ("time" in query):
                     raise ValueError("choose one selector")
                 if "time" in query:
                     seconds, = query["time"]
@@ -104,7 +115,16 @@ class Handler(BaseHTTPRequestHandler):
             if stale:
                 return self.send_error(409, "Recording changed, reload")
             data = recording.data
-            if "lap" in query:
+            if "first" in query or "last" in query:
+                try:
+                    first, = query.get("first", [])
+                    last, = query.get("last", [])
+                    if "lap" in query:
+                        raise ValueError("ambiguous range")
+                    data = recording.range_csv(int(first), int(last))
+                except ValueError:
+                    return self.send_error(400, "Use an inclusive sample range")
+            elif "lap" in query:
                 try:
                     lap, = query["lap"]
                     data = recording.lap_csv(int(lap))
@@ -118,6 +138,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             cursor, rate = options(self.path, self.headers.get("Last-Event-ID"), recording.rows)
             through, compact = window(query, cursor, len(recording.rows))
+            if "first" in query and int(query["first"][0]) > through:
+                raise ValueError("empty selection")
         except ValueError:
             return self.send_error(400, "Check cursor, end sample, gap mode and rate (1, 4 or 10)")
         self.send_response(200)

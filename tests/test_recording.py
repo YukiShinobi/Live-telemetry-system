@@ -155,3 +155,44 @@ class RecordingTests(unittest.TestCase):
             with self.subTest(query=query), self.assertRaises(HTTPError) as err:
                 self.get("/session.csv?" + query)
             self.assertEqual(err.exception.code, status)
+
+    def test_range_export_and_invalid_combinations(self):
+        self.serve()
+        for first, last in [(2,3), (1,1), (3,3)]:
+            self.path.write_bytes(self.get(f"/session.csv?first={first}&last={last}"))
+            self.assertEqual(Recording.load(self.path).rows, self.recording.rows[first-1:last])
+        for args in ("first=2", "last=3", "first=1&last=2&lap=3", "first=2&last=1",
+                     "first=0&last=2", "first=1&last=4", "first=2&first=1&last=3"):
+            with self.subTest(args=args), self.assertRaises(HTTPError) as err:
+                self.get("/session.csv?" + args)
+            self.assertEqual(err.exception.code, 400)
+
+    def test_resume_bounded_at_both_ends(self):
+        self.serve()
+        path = "/events?first=2&after=1&through=3"
+        self.assertTrue(self.get(path, {"Last-Event-ID":"2"}).startswith(b"id: 3"))
+        for args in ("", "&after=1", "&rate=4&rate=1", "&first=3"):
+            with self.subTest(args=args), self.assertRaises(HTTPError) as err:
+                self.get(path + args, {"Last-Event-ID":"0" if not args else "2"})
+            self.assertEqual(err.exception.code, 400)
+
+    def test_gap_seek_reports_unscaled_duration(self):
+        self.serve()
+        result = json.loads(self.get("/position?event=gap&after=1"))
+        self.assertEqual((result["at"], result["gap_s"]), (3, 57.75))
+        self.assertIsNone(json.loads(self.get("/position?event=gap&after=3")))
+        for args in ("event=gap&time=4", "event=brake&after=-1", "event=unknown",
+                     "event=gap&after=1&after=2"):
+            with self.assertRaises(HTTPError):
+                self.get("/position?" + args)
+
+    def test_braking_run_boundaries(self):
+        self.path.write_bytes(HEADER + b"1,0,60,0,1,2\n1,1,50,0,4,2\n1,3,40,0,5,2\n"
+                              b"2,3.1,30,0,10,2\n2,3.2,25,0,0,2\n2,3.5,25,0,1,2\n")
+        self.recording = Recording.load(self.path)
+        self.serve()
+        for after, expected in [(0,1), (1,3), (3,4), (4,6)]:
+            self.assertEqual(json.loads(self.get(f"/position?event=brake&after={after}"))["at"], expected)
+        with self.assertRaises(HTTPError) as err:
+            self.get("/position?event=brake&session=old")
+        self.assertEqual(err.exception.code, 409)

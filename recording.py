@@ -86,18 +86,42 @@ class Recording:
                             key=lambda r: r["elapsed_s"])
         return dict(at=at, row=row, history=self.rows[start:at-1])
 
+    def next_event(self, kind, after):
+        """Locate the next event in original sample order. Never infer inside a gap."""
+        if kind not in ("brake", "gap") or not 0 <= after <= len(self.rows):
+            raise ValueError("invalid event or cursor")
+        for index in range(after, len(self.rows)):
+            row = self.rows[index]
+            previous = self.rows[index - 1] if index else None
+            gap = row["elapsed_s"] - previous["elapsed_s"] if previous else 0
+            if kind == "gap" and gap > 1:
+                return dict(self.position(index + 1), gap_s=gap)
+            if kind == "brake" and row["brake_pct"] > 0 and (
+                    not previous or gap > 1 or previous["lap"] != row["lap"]
+                    or previous["brake_pct"] == 0):
+                return self.position(index + 1)
+        return None
+
     def lap_csv(self, lap):
         if lap not in self.meta["lap_cursors"]:
             raise ValueError("unknown lap")
+        start = self.meta["lap_cursors"][lap]
+        end = next((i for i in range(start + 1, len(self.rows)) if self.rows[i]["lap"] != lap),
+                   len(self.rows))
+        return self.range_csv(start + 1, end)
+
+    def range_csv(self, first, last):
+        if not 1 <= first <= last <= len(self.rows):
+            raise ValueError("invalid sample range")
         buf = io.StringIO(newline="")
         writer = csv.writer(buf, lineterminator="\n")
         writer.writerow(FIELDS)
         # Preserve numeric spellings so compact inputs stay within the upload limit.
         reader = csv.reader(io.StringIO(self.data.decode("utf8"), newline=""), strict=True)
         next(reader)
-        for row, fields in zip(self.rows, (fields for fields in reader if fields)):
-            if row["lap"] == lap:
+        for index, fields in enumerate((fields for fields in reader if fields), 1):
+            if index >= first:
                 writer.writerow(fields)
-            elif row["lap"] > lap:
+            if index == last:
                 break
         return buf.getvalue().removesuffix("\n").encode("utf8")
