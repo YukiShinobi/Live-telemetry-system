@@ -36,4 +36,24 @@ Use the dashboard header `lap,elapsed_s,speed_kph,throttle_pct,brake_pct,gear`. 
 - Jump starts playback at the first sample of a selected lap, including when lap numbers have gaps. The plot uses actual elapsed seconds, scales up for fast recordings and breaks across laps and gaps over one second.
 - Reloading the tab restores a paused sample. Reset clears the position. If session storage is unavailable, in-page replay still works. The checkpoint contains only a file fingerprint and the latest sample number.
 - GET `/meta` returns the recording fingerprint, sample count and lap cursors. Pass `session` and `at` as query parameters to retrieve a matching checkpoint row. Supply the same `session` parameter to `/events` and `/session.csv` to bind requests to that recording. A changed file produces a named changed event and a stale download returns 409. Reload to start the new session. Unversioned requests remain supported.
-- Long gaps retain their timing. Comment heartbeats every ten seconds let the server detect disconnected clients without moving the event cursor. While a stream is open the browser reconnects with `Last-Event-ID`. Unexpected skipped IDs pause playback so Resume can request the missing sample.
+- By default, long gaps retain their timing. Comment heartbeats every ten seconds let the server detect disconnected clients without moving the event cursor. While a stream is open the browser reconnects with `Last-Event-ID`. Unexpected skipped IDs pause playback so Resume can request the missing sample.
+
+## Inspect a moment in the recording
+
+Run `python replay.py` locally. In the synthetic demo enter **16.9** under **Session seconds** and select **Seek**. The player pauses on sample 35 at 17 seconds with a speed of 91 km/h. Use **Previous sample** and **Next sample** to inspect changes without restarting the clock. Refresh to recover the plotted history as well as the current reading. The plot keeps up to 1,000 samples within the last 30 recorded seconds.
+
+- **Stop at lap end** pauses after the last sample of the next lap being played. Resume continues from the following sample. With this enabled, jump to a lap to play just that lap.
+- **Shorten gaps** caps each interval at one second before applying the playback rate. For example, a 12-second outage takes 0.25 s to cross at 4×. Sample IDs, recorded timestamps, exports and breaks in the plot are unchanged.
+- **Download lap CSV** saves all samples from the displayed lap with their original session seconds. The [dashboard](https://github.com/YukiShinobi/-Motorsport-telemetry-dashboard) accepts the file. The full download remains available. Both readers expect ASCII numbers without underscore separators.
+
+### HTTP examples
+
+Use the current `session` fingerprint from `/meta` on requests that must refer to the same recording. A stale position or download returns 409. Existing unversioned requests still work.
+
+| Local request | Result |
+| --- | --- |
+| `/position?time=16.9` | First sample at or after that session time, even across a gap. No interpolation. |
+| `/position?at=35` | One-based sample ID, row and preceding plot history. Use either selector within the recording bounds. |
+| `/meta?at=35&history=1` | Include plot history with a valid checkpoint. |
+| `/events?after=115&through=121&gaps=compact&rate=4` | Stream samples 116–121 inclusive, then send completion. Reconnection honours the same end ID. Omit `through` for the rest of the recording and `gaps` for original timing. |
+| `/session.csv?lap=2` | Export lap 2. Missing laps return 400. |

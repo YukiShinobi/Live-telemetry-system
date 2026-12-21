@@ -1,4 +1,5 @@
 """Immutable session data selected before the local server starts."""
+from bisect import bisect_left
 import csv
 from dataclasses import dataclass
 from hashlib import sha256
@@ -23,6 +24,8 @@ def parse_rows(data):
         try:
             if len(values) != 6:
                 raise ValueError("expected six columns")
+            if any(not v.isascii() or "_" in v for v in values):
+                raise ValueError("expected ASCII decimal numbers without separators")
             lap, t, speed, gas, brake, gear = map(float, values)
             if not all(map(math.isfinite, (lap, t, speed, gas, brake, gear))):
                 raise ValueError("non-finite value")
@@ -66,4 +69,35 @@ class Recording:
         key = sha256(label.encode() + b"\0" + data).hexdigest()
         return cls(rows, data, dict(session=key, count=len(rows), source=label,
                    top_kph=max(300, math.ceil(max(r["speed_kph"] for r in rows)/50)*50),
-                   lap_cursors=starts))
+                   lap_cursors=starts, first_s=rows[0]["elapsed_s"], last_s=rows[-1]["elapsed_s"]))
+
+    def locate(self, seconds):
+        """One-based ID of the first observation at or after a session timestamp."""
+        if not self.meta["first_s"] <= seconds <= self.meta["last_s"]:
+            raise ValueError("time outside the recording")
+        return 1 + bisect_left(self.rows, seconds, key=lambda row: row["elapsed_s"])
+
+    def position(self, at):
+        if not 1 <= at <= len(self.rows):
+            raise ValueError("sample outside the recording")
+        row = self.rows[at - 1]
+        # Limit high-frequency traces by both time and sample count.
+        start = bisect_left(self.rows, row["elapsed_s"] - 30, lo=max(0, at - 1000), hi=at,
+                            key=lambda r: r["elapsed_s"])
+        return dict(at=at, row=row, history=self.rows[start:at-1])
+
+    def lap_csv(self, lap):
+        if lap not in self.meta["lap_cursors"]:
+            raise ValueError("unknown lap")
+        buf = io.StringIO(newline="")
+        writer = csv.writer(buf, lineterminator="\n")
+        writer.writerow(FIELDS)
+        # Preserve numeric spellings so compact inputs stay within the upload limit.
+        reader = csv.reader(io.StringIO(self.data.decode("utf8"), newline=""), strict=True)
+        next(reader)
+        for row, fields in zip(self.rows, (fields for fields in reader if fields)):
+            if row["lap"] == lap:
+                writer.writerow(fields)
+            elif row["lap"] > lap:
+                break
+        return buf.getvalue().removesuffix("\n").encode("utf8")

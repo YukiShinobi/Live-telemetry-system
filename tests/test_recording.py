@@ -25,7 +25,7 @@ class RecordingTests(unittest.TestCase):
 
     def test_validate_before_serving(self):
         for data in (HEADER, b"bad", b"x"*(MAX_BYTES+1), TRACE+b"4,70,80,0,0,1",
-                     TRACE+b"5,62,70,0,0,1", TRACE+b"5,63,nan,0,0,1",
+                     TRACE+b"5,62,70,0,0,1", TRACE+b"5,63,nan,0,0,1", TRACE+b"5,63,1_0,0,0,1",
                      TRACE+b"5,63,200,101,0,1", TRACE+b"5,63,200,0,0,1.5",
                      TRACE+b"5,63,200,0,,1", TRACE+b"5,63,200,0,0,1,more"):
             self.path.write_bytes(data)
@@ -89,3 +89,69 @@ class RecordingTests(unittest.TestCase):
         with self.assertRaises(HTTPError) as exc:
             self.get("/session.csv?session="+key)
         self.assertEqual(exc.exception.code,409)
+
+    def test_time_seek_uses_next_sample_including_after_gap(self):
+        self.serve()
+        for seconds, at in [(4, 1), (4.01, 2), (4.25, 2), (45, 3), (62, 3)]:
+            with self.subTest(seconds=seconds):
+                position = json.loads(self.get(f"/position?time={seconds}"))
+                self.assertEqual(position["at"], at)
+                self.assertEqual(position["row"], self.recording.rows[at-1])
+        for selector in ("time=3.9", "time=62.1", "time=nan", "at=4", "at=0",
+                         "at=2&time=4", "time=4&time=5", "at=1&at=2", ""):
+            with self.subTest(selector=selector), self.assertRaises(HTTPError) as err:
+                self.get("/position?" + selector)
+            self.assertEqual(err.exception.code, 400)
+
+    def test_steps_and_restore_only_use_past_samples(self):
+        self.serve()
+        pos = json.loads(self.get("/position?at=2"))
+        self.assertEqual(pos["history"], [self.recording.rows[0]])
+        self.assertEqual(pos["row"], self.recording.rows[1])
+        saved = json.loads(self.get("/meta?at=2&history=1"))
+        self.assertEqual(saved["history"], pos["history"])
+        self.assertEqual(json.loads(self.get("/position?at=3"))["history"], [])
+        self.assertNotIn("history", json.loads(self.get("/meta?at=2&session=old&history=1")))
+        with self.assertRaises(HTTPError) as err:
+            self.get("/position?at=2&session=old")
+        self.assertEqual(err.exception.code, 409)
+
+    def test_dense_history_capped(self):
+        self.path.write_bytes(HEADER + b"".join(f"1,{n/100},80,0,0,1\n".encode() for n in range(1200)))
+        dense = Recording.load(self.path)
+        history = dense.position(1200)["history"]
+        self.assertEqual(len(history), 999)
+        self.assertEqual(history[0]["elapsed_s"], 2)
+        self.assertEqual(history[-1]["elapsed_s"], 11.98)
+
+    def test_compact_preserves_ids_and_raw_time(self):
+        actual = list(frames(0, 4, self.recording.rows, compact=True))
+        self.assertEqual([dt for dt, _ in actual], [0, .0625, .3125])
+        self.assertEqual([data for _, data in actual],
+                         [data for _, data in frames(0, 4, self.recording.rows)])
+        self.assertEqual(list(frames(2, 1, self.recording.rows, compact=True))[0][0], 0)
+
+    def test_window_reconnect_cannot_run_into_next_lap(self):
+        self.serve()
+        path = "/events?after=0&through=2&gaps=compact"
+        data = self.get(path, {"Last-Event-ID":"1"})
+        self.assertTrue(data.startswith(b"id: 2\n"))
+        self.assertEqual(data.count(b"id: "), 1)
+        self.assertEqual(self.get(path, {"Last-Event-ID":"2"}), b"event: complete\ndata: {}\n\n")
+        for args in ("after=3&through=2", "through=4", "through=0", "gaps=bad",
+                     "through=1&through=2", "gaps=real&gaps=compact"):
+            with self.subTest(args=args), self.assertRaises(HTTPError) as err:
+                self.get("/events?" + args)
+            self.assertEqual(err.exception.code, 400)
+
+    def test_selected_lap_round_trip_preserves_session_clock(self):
+        self.serve()
+        for lap in (3, 5):
+            self.path.write_bytes(self.get(f"/session.csv?lap={lap}"))
+            expected = tuple(r for r in self.recording.rows if r["lap"] == lap)
+            self.assertEqual(Recording.load(self.path).rows, expected)
+        self.assertEqual(self.get("/session.csv"), TRACE)
+        for query, status in [("lap=4",400), ("lap=3&lap=5",400), ("lap=5&session=old",409)]:
+            with self.subTest(query=query), self.assertRaises(HTTPError) as err:
+                self.get("/session.csv?" + query)
+            self.assertEqual(err.exception.code, status)
