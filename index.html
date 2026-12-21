@@ -39,19 +39,30 @@ p{color:#ceb8c0;line-height:1.55}a{margin-left:auto}meter{accent-color:#dc164d;w
 <nav aria-label="Inspect recording">
 <form id="seek"><label>Session seconds <input type="number" id="seconds" required step="any"></label><button id="go" disabled>Seek</button></form>
 <button id="back" disabled>Previous sample</button><button id="next" disabled>Next sample</button>
+<button id="findBrake" disabled>Next braking run</button><button id="findGap" disabled>Next gap</button>
+</nav>
+<nav aria-label="Sample selection">
+<button id="markA" disabled>Mark start</button><button id="markB" disabled>Mark end</button>
+<span id="range" role="status">No selection</span>
+<button id="repeat" disabled>Play selection</button>
+<a id="saveRange" hidden>Download selection CSV</a>
 </nav>
 <nav aria-label="Export">
 <a id="clip" hidden>Download lap CSV</a>
 <a id="download" download="session.csv">Download full CSV</a></nav>
-<p><strong id="source">Loading recording</strong>. Jump to play from the start of a lap. Reload to restore the last sample in this tab. Pause or change speed to resume at the next sample. Seek pauses on the first sample at or after the entered time. With Shorten gaps selected, each wait is capped at one recorded second before speed scaling. Lines break at lap boundaries and gaps over one second.</p>
+<p><strong id="source">Loading recording</strong>. Jump to play from the start of a lap. Reload to restore the last sample in this tab. Pause or change speed to resume at the next sample. Seek pauses on the first sample at or after the entered time. With Shorten gaps selected, each wait is capped at one recorded second before speed scaling. Mark a start and end to replay or download an inclusive sample range. Reset clears both marks. Lines break at lap boundaries and gaps over one second.</p>
 </main>
 <script>
 const el = id => document.getElementById(id);
 let stream = null, cursor = 0, historyRows = [], meta;
+let markA = 0, markB = 0, selection = false, displayed = 0;
 const storageKey = "replay-position-v1";
 function checkpoint() {
   try {
-    if (cursor) sessionStorage.setItem(storageKey, JSON.stringify({session:meta.session, at:cursor}));
+    if (displayed) sessionStorage.setItem(storageKey, JSON.stringify({
+      session:meta.session, at:displayed, markA, markB, selection,
+      rate:el("rate").value, compact:el("compact").checked, oneLap:el("oneLap").checked
+    }));
     else sessionStorage.removeItem(storageKey);
   } catch { /* Storage can be disabled. Playback still works. */ }
 }
@@ -62,6 +73,15 @@ function stop(label) {
   el("toggle").textContent = cursor ? "Resume" : "Play";
 }
 function buttons() {
+  el("markA").disabled = !displayed;
+  el("markB").disabled = !markA || displayed < markA;
+  el("range").textContent = markA ? "Samples " + markA + "–" + (markB || "…") : "No selection";
+  el("repeat").disabled = !markB;
+  el("saveRange").hidden = !markB;
+  if (markB) {
+    el("saveRange").href = "/session.csv?" + new URLSearchParams({session:meta.session, first:markA,last:markB});
+    el("saveRange").download = "samples-" + markA + "-" + markB + ".csv";
+  }
   el("back").disabled = cursor <= 1;
   el("next").disabled = cursor >= meta.count;
   el("toggle").disabled = !stream && cursor === meta.count;
@@ -72,6 +92,7 @@ function changed() {
   for (const link of document.querySelectorAll("a")) link.removeAttribute("href");
 }
 function show(row) {
+  displayed = cursor;
   el("clip").href = "/session.csv?lap=" + row.lap + "&session=" + meta.session;
   el("clip").download = "lap-" + row.lap + ".csv";
   el("clip").textContent = "Download lap " + row.lap + " CSV";
@@ -94,18 +115,26 @@ function show(row) {
 }
 function play() {
   if (stream) stream.close();
-  const through = el("oneLap").checked
+  if (selection && cursor >= markB) {
+    selection = false;
+    stop("Selection complete · paused");
+    checkpoint();
+    return buttons();
+  }
+  if (cursor >= meta.count) return stop("Session complete");
+  const through = selection ? markB : el("oneLap").checked
     ? (Object.values(meta.lap_cursors).find(after => after > cursor) ?? meta.count)
     : meta.count;
   const params = new URLSearchParams({after:cursor, rate:el("rate").value, session:meta.session,
     through, gaps:el("compact").checked ? "compact" : "real"});
+  if (selection) params.set("first",markA);
   const source = new EventSource("/events?" + params);
   stream = source;
   el("toggle").textContent = "Pause";
   el("status").textContent = "Connecting";
   source.onmessage = event => {
     if (source !== stream || Number(event.lastEventId) <= cursor) return;
-    if (Number(event.lastEventId) !== cursor + 1) return stop("Sample gap · resume to retry");
+    if (Number(event.lastEventId) !== cursor + 1 || cursor >= through) return stop("Sample gap · resume to retry");
     const row = JSON.parse(event.data);
     cursor = Number(event.lastEventId);
     el("status").textContent = "Playing · " + meta.source;
@@ -119,7 +148,11 @@ function play() {
   source.addEventListener("complete", () => {
     if (stream !== source) return;
     if (cursor !== through) return stop("Early finish · resume to retry");
-    stop(cursor === meta.count ? "Session complete" : "Lap complete · paused");
+    const finished = selection ? "Selection complete · paused" :
+      cursor === meta.count ? "Session complete" : "Lap complete · paused";
+    selection = false;
+    stop(finished);
+    checkpoint();
     buttons();
   });
   source.onerror = () => {
@@ -128,8 +161,10 @@ function play() {
     else el("status").textContent = "Reconnecting";
   };
 }
-function reset() {
-  cursor = 0; historyRows = []; stop("Ready");
+function reset(keepMarks = false) {
+  if (keepMarks !== true) markA = markB = 0;
+  selection = false;
+  displayed = cursor = 0; historyRows = []; stop("Ready");
   checkpoint();
   buttons();
   el("clip").hidden = true;
@@ -151,17 +186,42 @@ async function seek(selector) {
     if (response.status === 409) return changed();
     if (!response.ok) throw Error("invalid position");
     const result = await response.json();
-    cursor = result.at;
-    historyRows = result.history;
-    show(result.row);
-    stop(cursor === meta.count ? "Session complete" : "Paused");
-    checkpoint();
+    if (!result) {
+      stop("No later " + (selector.event === "gap" ? "gap" : "braking run"));
+    } else {
+      selection = false;
+      cursor = result.at;
+      historyRows = result.history;
+      show(result.row);
+      stop(result.gap_s ? "Gap · " + Number(result.gap_s.toFixed(6)) + " s" :
+        cursor === meta.count ? "Session complete" : "Paused");
+      checkpoint();
+    }
   } catch {
     stop("Seek failed · retry");
   }
   for (const node of controls) node.disabled = false;
   buttons();
 }
+el("findBrake").onclick = () => seek({event:"brake",after:cursor});
+el("findGap").onclick = () => seek({event:"gap",after:cursor});
+function mark(start) {
+  stop("Paused");
+  selection = false;
+  if (start) { markA = displayed; markB = 0; }
+  else markB = displayed;
+  checkpoint();
+  buttons();
+}
+el("markA").onclick = () => mark(true);
+el("markB").onclick = () => mark(false);
+el("repeat").onclick = () => {
+  reset(true);
+  cursor = markA - 1;
+  selection = true;
+  buttons();
+  play();
+};
 el("seek").onsubmit = event => {
   event.preventDefault();
   if (!el("go").disabled) seek({time:el("seconds").value});
@@ -170,17 +230,20 @@ el("back").onclick = () => seek({at:cursor-1});
 el("next").onclick = () => seek({at:cursor+1});
 el("toggle").onclick = () => {
   if (!stream) return play();
+  if (selection && cursor >= markB) selection = false;
   stop(cursor === meta.count ? "Session complete" : "Paused");
+  checkpoint();
   buttons();
 };
 for (const id of ["rate","compact","oneLap"])
-  el(id).onchange = () => { if (stream) play(); };
+  el(id).onchange = () => { checkpoint(); if (stream) play(); };
 el("reset").onclick = reset;
 el("jump").onchange = () => {
   if (el("jump").value === "") return;
   const after = Number(el("jump").value);
-  reset();
+  reset(true);
   cursor = after;
+  buttons();
   play();
 };
 async function setup() {
@@ -198,6 +261,15 @@ async function setup() {
     el("jump").add(new Option("Lap " + lap, after));
   if (meta.row) {
     cursor = meta.at;
+    if (Number.isInteger(saved.markA) && saved.markA >= 1 && saved.markA <= meta.count) {
+      markA = saved.markA;
+      if (Number.isInteger(saved.markB) && saved.markB >= markA && saved.markB <= meta.count)
+        markB = saved.markB;
+      selection = saved.selection === true && markA <= cursor && cursor < markB;
+    }
+    if (["1","4","10"].includes(saved.rate)) el("rate").value = saved.rate;
+    el("compact").checked = saved.compact === true;
+    el("oneLap").checked = saved.oneLap === true;
     historyRows = meta.history ?? [];
     show(meta.row);
     stop(cursor === meta.count ? "Session complete" : "Restored · paused");
@@ -207,7 +279,7 @@ async function setup() {
   el("seconds").min = meta.first_s;
   el("seconds").max = meta.last_s;
   el("seconds").placeholder = meta.first_s + "–" + meta.last_s;
-  el("go").disabled = false;
+  el("findBrake").disabled = el("findGap").disabled = el("go").disabled = false;
   buttons();
   el("reset").disabled = el("jump").disabled = false;
 }
