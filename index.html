@@ -12,8 +12,10 @@ article{background:#1e121b;padding:16px;color:#dcbfc8;font-size:13px}
 article{min-width:0;overflow-wrap:anywhere}b{display:block;color:white;font-size:clamp(24px,4vw,44px);font-variant-numeric:tabular-nums}
 #speed,#status,a{color:#ff6485}
 svg{display:block;width:100%;background:#190e15;border-block:1px solid #44232e;margin:24px 0 10px}
-nav{margin:24px 0}button,select{font:inherit;color:inherit;background:#28141d;border:1px solid #703143;border-radius:5px;padding:10px 17px;cursor:pointer}
-#toggle{background:#ff6485;color:#18080d;font-weight:700}button:disabled{opacity:.5}
+form{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+#seconds{width:9em}input{accent-color:#ff6485}
+nav{margin:20px 0}button,select,input{font:inherit;color:inherit;background:#28141d;border:1px solid #703143;border-radius:5px;padding:10px 17px;cursor:pointer}
+input[type=number]{cursor:text}#toggle{background:#ff6485;color:#18080d;font-weight:700}button:disabled{opacity:.5}
 p{color:#ceb8c0;line-height:1.55}a{margin-left:auto}meter{accent-color:#dc164d;width:100%;height:22px}
 @media(max-width:570px){section{grid-template-columns:1fr 1fr}article:first-child{grid-column:span 2}a{margin-left:0}}
 </style></head>
@@ -28,11 +30,20 @@ p{color:#ceb8c0;line-height:1.55}a{margin-left:auto}meter{accent-color:#dc164d;w
 <svg viewBox="0 0 900 205" role="img" aria-label="Speed in kilometres per hour over the most recent 30 seconds">
 <path d="M0 10H900M0 70H900M0 130H900M0 190H900" stroke="#482430"/>
 <circle id="point" cx="898" r="4" visibility="hidden" fill="#ff6485"/><path id="line" fill="none" stroke="#ff6485" stroke-width="3"/></svg>
-<footer><span id="scale">Speed · 0–300 km/h · last 30 s</span><span id="sample">Sample 0</span></footer>
+<footer><span id="scale">Speed · 0–300 km/h · last 30 s · up to 1,000 samples</span><span id="sample">Sample 0</span></footer>
 <nav><button id="toggle" disabled>Play</button><button id="reset" disabled>Reset</button><label>Rate <select id="rate"><option value="1">1×</option><option value="4" selected>4×</option><option value="10">10×</option></select></label>
 <label>Jump <select id="jump" disabled><option value="">Choose lap</option></select></label>
+<label><input type="checkbox" id="oneLap"> Stop at lap end</label>
+<label><input type="checkbox" id="compact"> Shorten gaps</label>
+</nav>
+<nav aria-label="Inspect recording">
+<form id="seek"><label>Session seconds <input type="number" id="seconds" required step="any"></label><button id="go" disabled>Seek</button></form>
+<button id="back" disabled>Previous sample</button><button id="next" disabled>Next sample</button>
+</nav>
+<nav aria-label="Export">
+<a id="clip" hidden>Download lap CSV</a>
 <a id="download" download="session.csv">Download full CSV</a></nav>
-<p><strong id="source">Loading recording</strong>. Jump to play from the start of a lap. Reload to restore the last sample in this tab. Pause or change speed to resume at the next sample. The CSV includes the entire session, even during playback. Lines break at lap boundaries and gaps over one second.</p>
+<p><strong id="source">Loading recording</strong>. Jump to play from the start of a lap. Reload to restore the last sample in this tab. Pause or change speed to resume at the next sample. Seek pauses on the first sample at or after the entered time. With Shorten gaps selected, each wait is capped at one recorded second before speed scaling. Lines break at lap boundaries and gaps over one second.</p>
 </main>
 <script>
 const el = id => document.getElementById(id);
@@ -50,14 +61,29 @@ function stop(label) {
   el("status").textContent = label;
   el("toggle").textContent = cursor ? "Resume" : "Play";
 }
+function buttons() {
+  el("back").disabled = cursor <= 1;
+  el("next").disabled = cursor >= meta.count;
+  el("toggle").disabled = !stream && cursor === meta.count;
+}
+function changed() {
+  stop("Recording changed · reload this page");
+  for (const node of document.querySelectorAll("button, select, input")) node.disabled = true;
+  for (const link of document.querySelectorAll("a")) link.removeAttribute("href");
+}
 function show(row) {
+  el("clip").href = "/session.csv?lap=" + row.lap + "&session=" + meta.session;
+  el("clip").download = "lap-" + row.lap + ".csv";
+  el("clip").textContent = "Download lap " + row.lap + " CSV";
+  el("clip").hidden = false;
+  buttons();
   el("sample").textContent = "Sample " + cursor;
   for (const [id, key] of Object.entries({speed:"speed_kph",lap:"lap",gear:"gear",clock:"elapsed_s",gas:"throttle_pct",brake:"brake_pct"}))
     el(id).textContent = row[key];
   el("throttle").value = row.throttle_pct;
   el("braking").value = row.brake_pct;
   historyRows.push(row);
-  historyRows = historyRows.filter(r => row.elapsed_s - r.elapsed_s <= 30);
+  historyRows = historyRows.slice(-1000).filter(r => row.elapsed_s - r.elapsed_s <= 30);
   const y = r => 190 - 180 * r.speed_kph / meta.top_kph;
   el("line").setAttribute("d", historyRows.map((r,i) => {
     const gap = !i || r.lap !== historyRows[i-1].lap || r.elapsed_s - historyRows[i-1].elapsed_s > 1;
@@ -68,7 +94,12 @@ function show(row) {
 }
 function play() {
   if (stream) stream.close();
-  const source = new EventSource("/events?after=" + cursor + "&rate=" + el("rate").value + "&session=" + meta.session);
+  const through = el("oneLap").checked
+    ? (Object.values(meta.lap_cursors).find(after => after > cursor) ?? meta.count)
+    : meta.count;
+  const params = new URLSearchParams({after:cursor, rate:el("rate").value, session:meta.session,
+    through, gaps:el("compact").checked ? "compact" : "real"});
+  const source = new EventSource("/events?" + params);
   stream = source;
   el("toggle").textContent = "Pause";
   el("status").textContent = "Connecting";
@@ -83,15 +114,13 @@ function play() {
   };
   source.addEventListener("changed", () => {
     if (stream !== source) return;
-    stop("Recording changed · reload this page");
-    for (const id of ["toggle","reset","jump","rate"]) el(id).disabled = true;
-    el("download").removeAttribute("href");
+    changed();
   });
   source.addEventListener("complete", () => {
     if (stream !== source) return;
-    if (cursor !== meta.count) return stop("Early finish · resume to retry");
-    stop("Session complete");
-    el("toggle").disabled = true;
+    if (cursor !== through) return stop("Early finish · resume to retry");
+    stop(cursor === meta.count ? "Session complete" : "Lap complete · paused");
+    buttons();
   });
   source.onerror = () => {
     if (source !== stream) return;
@@ -102,7 +131,9 @@ function play() {
 function reset() {
   cursor = 0; historyRows = []; stop("Ready");
   checkpoint();
-  el("toggle").disabled = false;
+  buttons();
+  el("clip").hidden = true;
+  el("seconds").value = "";
   el("jump").value = "";
   el("line").removeAttribute("d");
   el("point").setAttribute("visibility","hidden");
@@ -110,8 +141,40 @@ function reset() {
   el("sample").textContent = "Sample 0";
   el("throttle").value = el("braking").value = 0;
 }
-el("toggle").onclick = () => stream ? stop("Paused") : play();
-el("rate").onchange = () => {if (stream) play()};
+async function seek(selector) {
+  stop("Seeking");
+  const controls = document.querySelectorAll("button, select, input");
+  for (const node of controls) node.disabled = true;
+  try {
+    const params = new URLSearchParams({...selector, session:meta.session});
+    const response = await fetch("/position?" + params, {signal:AbortSignal.timeout(8000)});
+    if (response.status === 409) return changed();
+    if (!response.ok) throw Error("invalid position");
+    const result = await response.json();
+    cursor = result.at;
+    historyRows = result.history;
+    show(result.row);
+    stop(cursor === meta.count ? "Session complete" : "Paused");
+    checkpoint();
+  } catch {
+    stop("Seek failed · retry");
+  }
+  for (const node of controls) node.disabled = false;
+  buttons();
+}
+el("seek").onsubmit = event => {
+  event.preventDefault();
+  if (!el("go").disabled) seek({time:el("seconds").value});
+};
+el("back").onclick = () => seek({at:cursor-1});
+el("next").onclick = () => seek({at:cursor+1});
+el("toggle").onclick = () => {
+  if (!stream) return play();
+  stop(cursor === meta.count ? "Session complete" : "Paused");
+  buttons();
+};
+for (const id of ["rate","compact","oneLap"])
+  el(id).onchange = () => { if (stream) play(); };
 el("reset").onclick = reset;
 el("jump").onchange = () => {
   if (el("jump").value === "") return;
@@ -124,23 +187,28 @@ async function setup() {
   let saved;
   try { saved = JSON.parse(sessionStorage.getItem(storageKey)); } catch {}
   const query = saved && /^[a-f0-9]{64}$/.test(saved.session) && Number.isSafeInteger(saved.at)
-    ? "?" + new URLSearchParams({session:saved.session,at:saved.at}) : "";
+    ? "?" + new URLSearchParams({session:saved.session,at:saved.at,history:1}) : "";
   const response = await fetch("/meta" + query);
   if (!response.ok) throw Error("metadata unavailable");
   meta = await response.json();
   el("source").textContent = meta.source + " · " + meta.count + " samples";
-  el("scale").textContent = "Speed · 0–" + meta.top_kph + " km/h · last 30 s";
+  el("scale").textContent = "Speed · 0–" + meta.top_kph + " km/h · last 30 s · up to 1,000 samples";
   el("download").href = "/session.csv?session=" + meta.session;
   for (const [lap,after] of Object.entries(meta.lap_cursors))
     el("jump").add(new Option("Lap " + lap, after));
   if (meta.row) {
     cursor = meta.at;
+    historyRows = meta.history ?? [];
     show(meta.row);
     stop(cursor === meta.count ? "Session complete" : "Restored · paused");
   } else {
     reset();
   }
-  el("toggle").disabled = cursor === meta.count;
+  el("seconds").min = meta.first_s;
+  el("seconds").max = meta.last_s;
+  el("seconds").placeholder = meta.first_s + "–" + meta.last_s;
+  el("go").disabled = false;
+  buttons();
   el("reset").disabled = el("jump").disabled = false;
 }
 setup().catch(() => { el("status").textContent = "Recording unavailable · reload"; });

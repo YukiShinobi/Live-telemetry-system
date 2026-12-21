@@ -22,13 +22,27 @@ def options(path, last_id, rows=ROWS):
     return cursor, rate
 
 
-def frames(cursor, rate, rows=ROWS):
-    if cursor == len(rows):
+def window(query, cursor, count):
+    if any(len(query.get(k, [])) > 1 for k in ("through", "gaps")):
+        raise ValueError("ambiguous playback window")
+    through = int(query.get("through", [count])[0])
+    gaps = query.get("gaps", ["real"])[0]
+    if not cursor <= through <= count or through < 1 or gaps not in ("real", "compact"):
+        raise ValueError("invalid playback window")
+    return through, gaps == "compact"
+
+
+def frames(cursor, rate, rows=ROWS, *, through=None, compact=False):
+    end = len(rows) if through is None else through
+    if cursor == end:
         return
     origin = rows[cursor]["elapsed_s"]
-    for index in range(cursor, len(rows)):
+    playback_s = 0.0
+    for index in range(cursor, end):
         row = rows[index]
-        deadline = (row["elapsed_s"] - origin) / rate
+        if compact and index > cursor:
+            playback_s += min(1, row["elapsed_s"] - rows[index-1]["elapsed_s"])
+        deadline = (playback_s if compact else row["elapsed_s"] - origin) / rate
         yield deadline, f'id: {index + 1}\ndata: {json.dumps(row)}\n\n'.encode()
 
 
@@ -67,25 +81,51 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_error(400)
                 if 1 <= at <= len(recording.rows):
                     meta.update(at=at, row=recording.rows[at - 1])
+                    if query.get("history") == ["1"]:
+                        meta.update(recording.position(at))
             return self.reply("application/json", json.dumps(meta).encode())
+        if path == "/position":
+            if stale:
+                return self.send_error(409, "Recording changed, reload")
+            try:
+                if ("at" in query) == ("time" in query):
+                    raise ValueError("choose one selector")
+                if "time" in query:
+                    seconds, = query["time"]
+                    at = recording.locate(float(seconds))
+                else:
+                    value, = query["at"]
+                    at = int(value)
+                position = recording.position(at)
+            except ValueError:
+                return self.send_error(400, "Use a sample ID or session seconds within the recording")
+            return self.reply("application/json", json.dumps(position).encode())
         if path == "/session.csv":
             if stale:
                 return self.send_error(409, "Recording changed, reload")
-            return self.reply("text/csv; charset=utf-8", recording.data)
+            data = recording.data
+            if "lap" in query:
+                try:
+                    lap, = query["lap"]
+                    data = recording.lap_csv(int(lap))
+                except ValueError:
+                    return self.send_error(400, "Use a lap in the recording")
+            return self.reply("text/csv; charset=utf-8", data)
         if path != "/events":
             return self.send_error(404)
         if stale:
             return self.reply("text/event-stream", b"event: changed\ndata: {}\n\n")
         try:
             cursor, rate = options(self.path, self.headers.get("Last-Event-ID"), recording.rows)
+            through, compact = window(query, cursor, len(recording.rows))
         except ValueError:
-            return self.send_error(400, "Use a valid cursor and rate of 1, 4 or 10")
+            return self.send_error(400, "Check cursor, end sample, gap mode and rate (1, 4 or 10)")
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-cache")
         self.end_headers()
         try:
-            deliver(self.wfile, frames(cursor, rate, recording.rows))
+            deliver(self.wfile, frames(cursor, rate, recording.rows, through=through, compact=compact))
         except (BrokenPipeError, ConnectionResetError):
             return
 
