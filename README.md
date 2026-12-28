@@ -1,3 +1,5 @@
+> **Portfolio review — 28 December 2026:** The review branches extend the existing synthetic replay with seek/step and bounded resume (#2), then selection playback, gap navigation and CSV export (#3, based on #2). Their tested event boundaries retain the original sample clock. The public demo link is not confirmation that these new features are deployed. Implementation review: [#3](https://github.com/YukiShinobi/Live-telemetry-system/pull/3), [#2](https://github.com/YukiShinobi/Live-telemetry-system/pull/2). GitHub Actions passed for the reviewed heads at the time of this documentation update. Review changes are not part of the default branch until integrated.
+
 # Live telemetry replay
 
 [**Play the synthetic laps ↗**](https://yuki-motorsport-lab.vercel.app/) · [Replay a CSV](#replay-your-own-recording) · [Server tests](tests/)
