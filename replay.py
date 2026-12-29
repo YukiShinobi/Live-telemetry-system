@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import time
 from urllib.parse import parse_qs, urlsplit
-from recording import Recording
+from recording import Recording, diagnostics
 
 DEMO = Recording.load()
 ROWS = DEMO.rows
@@ -68,6 +68,10 @@ class Handler(BaseHTTPRequestHandler):
                 if 1 <= at <= len(recording.rows):
                     meta.update(at=at, row=recording.rows[at - 1])
             return self.reply("application/json", json.dumps(meta).encode())
+        if path == "/diagnostics":
+            if stale:
+                return self.send_error(409, "Recording changed, reload")
+            return self.reply("application/json", json.dumps(diagnostics(recording)).encode())
         if path == "/session.csv":
             if stale:
                 return self.send_error(409, "Recording changed, reload")
