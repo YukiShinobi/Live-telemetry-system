@@ -67,3 +67,14 @@ class Recording:
         return cls(rows, data, dict(session=key, count=len(rows), source=label,
                    top_kph=max(300, math.ceil(max(r["speed_kph"] for r in rows)/50)*50),
                    lap_cursors=starts))
+
+def diagnostics(recording):
+    """Produce bounded operational metrics for a loaded immutable recording."""
+    rows = recording.rows
+    gaps = [b["elapsed_s"] - a["elapsed_s"] for a, b in zip(rows, rows[1:])]
+    return {"session": recording.meta["session"], "samples": len(rows),
+            "laps": len(recording.meta["lap_cursors"]),
+            "duration_s": rows[-1]["elapsed_s"] - rows[0]["elapsed_s"],
+            "max_gap_s": max(gaps, default=0),
+            "gaps_over_1s": sum(gap > 1 for gap in gaps),
+            "source": recording.meta["source"]}

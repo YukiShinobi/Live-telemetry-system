@@ -68,6 +68,13 @@ class WireTests(unittest.TestCase):
         with urlopen(self.url + "/session.csv", timeout=2) as response:
             self.assertEqual(response.read().decode(), csv_text())
 
+    def test_diagnostics(self):
+        with urlopen(self.url + "/diagnostics", timeout=2) as response:
+            result = json.loads(response.read())
+        self.assertEqual(result["samples"], len(ROWS))
+        self.assertEqual(result["laps"], 2)
+        self.assertGreater(result["duration_s"], 0)
+
     def test_http_errors(self):
         for path, code in (("/events?rate=0", 400), ("/missing", 404)):
             with self.assertRaises(HTTPError) as err:
