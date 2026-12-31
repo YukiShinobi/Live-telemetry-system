@@ -39,3 +39,9 @@ Use the dashboard header `lap,elapsed_s,speed_kph,throttle_pct,brake_pct,gear`. 
 - Reloading the tab restores a paused sample. Reset clears the position. If session storage is unavailable, in-page replay still works. The checkpoint contains only a file fingerprint and the latest sample number.
 - GET `/meta` returns the recording fingerprint, sample count and lap cursors. Pass `session` and `at` as query parameters to retrieve a matching checkpoint row. Supply the same `session` parameter to `/events` and `/session.csv` to bind requests to that recording. A changed file produces a named changed event and a stale download returns 409. Reload to start the new session. Unversioned requests remain supported.
 - Long gaps retain their timing. Comment heartbeats every ten seconds let the server detect disconnected clients without moving the event cursor. While a stream is open the browser reconnects with `Last-Event-ID`. Unexpected skipped IDs pause playback so Resume can request the missing sample.
+
+### Recording quality metadata
+
+`Recording.load()` now adds a `quality` object to `/meta`, containing sample/lap counts, duration, expected sampling interval, lap coverage and long-gap locations. A gap is flagged when it exceeds 1.5× the expected 0.5-second synthetic sampling interval. This is diagnostic metadata only; replay remains read-only and never repairs input.
+
+Run `python3 -m unittest discover -s tests -v` to verify the recording and replay contracts.

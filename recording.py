@@ -7,6 +7,7 @@ import math
 from pathlib import Path
 
 from demo import csv_text, session
+from recording_quality import summarize
 
 FIELDS = ("lap", "elapsed_s", "speed_kph", "throttle_pct", "brake_pct", "gear")
 MAX_BYTES = 2 * 1024 * 1024
@@ -66,4 +67,5 @@ class Recording:
         key = sha256(label.encode() + b"\0" + data).hexdigest()
         return cls(rows, data, dict(session=key, count=len(rows), source=label,
                    top_kph=max(300, math.ceil(max(r["speed_kph"] for r in rows)/50)*50),
-                   lap_cursors=starts))
+                   lap_cursors=starts,
+                   quality=summarize(rows)))
